@@ -44,6 +44,7 @@ import TablePagination from './components/TablePagination';
 import ShortcutsModal from './components/ShortcutsModal';
 import SavedQueriesModal from './components/SavedQueriesModal';
 import Toast from './components/Toast';
+import { api } from './services/api';
 import './App.css';
 
 const DEFAULT_SAMPLE_PROMPT = 'Show monthly sales by category';
@@ -205,11 +206,8 @@ export default function App() {
   // Fetch initial schema and sample queries
   const fetchSchema = useCallback(async () => {
     try {
-      const res = await fetch('/api/schema');
-      if (res.ok) {
-        const data = await res.json();
-        setSchema(data);
-      }
+      const data = await api.getSchema();
+      setSchema(data);
     } catch (err) {
       console.error('Error fetching schema:', err);
     }
@@ -217,11 +215,8 @@ export default function App() {
 
   const fetchSampleQueries = useCallback(async () => {
     try {
-      const res = await fetch('/api/sample-queries');
-      if (res.ok) {
-        const data = await res.json();
-        setSampleQueries(data);
-      }
+      const items = await api.getSampleQueries();
+      setSampleQueries(items);
     } catch (err) {
       console.error('Error fetching sample queries:', err);
     }
@@ -302,17 +297,11 @@ export default function App() {
     setErrorMessage('');
 
     try {
-      const res = await fetch('/api/execute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql: queryToRun })
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Query execution failed');
+      const result = await api.executeQuery({ sql: queryToRun });
+      const queryResult = result.query;
 
       updateActiveTab({
-        queryResults: data.data,
+        queryResults: queryResult,
         resultsFilter: '',
         sortColumn: null,
         currentPage: 1
@@ -321,7 +310,7 @@ export default function App() {
       addToast({ 
         type: 'success', 
         title: 'Query Executed', 
-        message: `Returned ${data.data.row_count} rows in ${data.data.execution_time_ms}ms` 
+        message: `Returned ${queryResult.row_count} rows in ${queryResult.execution_time_ms}ms` 
       });
     } catch (err) {
       setErrorMessage(err.message);
@@ -339,18 +328,11 @@ export default function App() {
     setErrorMessage('');
 
     try {
-      const res = await fetch('/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: queryPrompt,
-          api_key: apiKey.trim() || undefined,
-          provider: provider
-        })
+      const data = await api.generateQuery({
+        prompt: queryPrompt,
+        apiKey,
+        provider
       });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Failed to generate query');
 
       updateActiveTab({
         prompt: queryPrompt,
@@ -402,17 +384,11 @@ export default function App() {
     setErrorMessage('');
 
     try {
-      const res = await fetch('/api/explain', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sql: activeTab.sql,
-          api_key: apiKey.trim() || undefined
-        })
+      const data = await api.explainQuery({
+        sql: activeTab.sql,
+        apiKey,
+        provider
       });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Failed to explain query');
 
       updateActiveTab({
         validation: data.validation,
@@ -431,12 +407,7 @@ export default function App() {
   const handleFormat = async () => {
     if (!activeTab.sql.trim()) return;
     try {
-      const res = await fetch('/api/validate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql: activeTab.sql })
-      });
-      const data = await res.json();
+      const data = await api.validateQuery({ sql: activeTab.sql });
       if (data.formatted_sql) {
         updateActiveTab({
           sql: data.formatted_sql,
