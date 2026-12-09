@@ -110,6 +110,18 @@
   color: var(--accent-emerald);
 }
 
+.status-badge.offline {
+  background: rgba(244, 63, 94, 0.1);
+  border-color: rgba(244, 63, 94, 0.35);
+  color: var(--accent-rose);
+}
+
+.live-dot.offline {
+  background-color: var(--accent-rose);
+  box-shadow: 0 0 10px var(--accent-rose);
+  animation: none;
+}
+
 .btn-search-trigger {
   display: flex;
   align-items: center;
@@ -768,8 +780,9 @@
   display: flex;
   align-items: center;
   gap: 0.65rem;
-  color: #fca5a5;
+  color: var(--accent-rose);
   font-size: 0.88rem;
+  font-weight: 500;
 }
 
 /* SQL Output & Code Box */
@@ -873,18 +886,41 @@
   transform: translateY(-1px);
 }
 
-/* Line-Numbered Editor */
+/* Inline Editor Safety Alert */
+.editor-safety-alert {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1.15rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.editor-safety-alert.unsafe {
+  background: rgba(244, 63, 94, 0.12);
+  color: var(--accent-rose);
+}
+
+.editor-safety-alert.warning {
+  background: rgba(245, 158, 11, 0.1);
+  color: var(--accent-amber);
+}
+
+/* Line-Numbered Editor with Synchronized Syntax Highlighting */
 .editor-with-gutter {
   display: flex;
   background: var(--bg-editor);
-  min-height: 160px;
+  min-height: 170px;
+  max-height: 420px;
   position: relative;
   font-family: var(--font-mono);
-  overflow-x: auto;
+  overflow: hidden;
 }
 
 .sql-panel-fullscreen .editor-with-gutter {
   flex: 1;
+  max-height: none;
 }
 
 .editor-gutter {
@@ -898,28 +934,60 @@
   text-align: right;
   padding-right: 0.65rem;
   color: var(--text-subtle);
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   line-height: 1.6;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .editor-content-area {
   flex: 1;
   position: relative;
+  min-height: 170px;
+  overflow: hidden;
 }
 
+.sql-highlight-layer,
 .sql-textarea {
-  width: 100%;
-  height: 100%;
-  min-height: 160px;
-  background: transparent;
-  border: none;
-  outline: none;
-  color: var(--accent-cyan);
   font-family: var(--font-mono);
   font-size: 0.9rem;
   line-height: 1.6;
   padding: 0.85rem 1rem;
+  tab-size: 4;
+  letter-spacing: normal;
+  white-space: pre;
+  word-wrap: normal;
+}
+
+.sql-highlight-layer {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--text-main);
+}
+
+.sql-textarea {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 170px;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--accent-cyan);
   resize: vertical;
+  overflow: auto;
+}
+
+.sql-textarea-overlay {
+  color: transparent;
+  caret-color: var(--text-main);
+}
+
+.sql-textarea-overlay::selection {
+  background: rgba(99, 102, 241, 0.35);
 }
 
 .editor-footer-status {
@@ -940,6 +1008,11 @@
 .token-number { color: #f59e0b; }
 .token-comment { color: #64748b; font-style: italic; }
 
+[data-theme='light'] .token-keyword { color: #4338ca; }
+[data-theme='light'] .token-function { color: #0284c7; }
+[data-theme='light'] .token-string { color: #059669; }
+[data-theme='light'] .token-number { color: #d97706; }
+
 /* Dropdown Menu */
 .dropdown-menu {
   position: absolute;
@@ -958,6 +1031,9 @@
 }
 
 .dropdown-item {
+  width: 100%;
+  text-align: left;
+  background: none;
   padding: 0.45rem 0.75rem;
   font-size: 0.78rem;
   color: var(--text-muted);
@@ -970,6 +1046,61 @@
 .dropdown-item:hover {
   background: var(--primary-glow);
   color: var(--primary-light);
+}
+
+/* Truncated Badge & Empty State */
+.truncated-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.25rem 0.6rem;
+  border-radius: var(--radius-full);
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--accent-amber);
+}
+
+.empty-workspace-card {
+  padding: 1.75rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.empty-workspace-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: var(--radius-md);
+  background: var(--primary-glow);
+  border: 1px solid var(--border-active);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.empty-workspace-content {
+  flex: 1;
+  min-width: 220px;
+}
+
+.empty-workspace-content h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-main);
+  margin-bottom: 0.25rem;
+}
+
+.empty-workspace-content p {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.empty-workspace-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 /* Metric Cards Banner */

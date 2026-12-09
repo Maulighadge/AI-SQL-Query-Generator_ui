@@ -1,18 +1,80 @@
-import React, { useState, useMemo, useRef } from 'react';
-import { 
-  Play, 
-  Copy, 
-  Check, 
-  ShieldCheck, 
-  ShieldAlert, 
-  Code2, 
-  Trash2, 
-  RefreshCw, 
-  Maximize2, 
-  Minimize2, 
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import {
+  Play,
+  Copy,
+  Check,
+  ShieldCheck,
+  ShieldAlert,
+  AlertTriangle,
+  Code2,
+  Trash2,
+  RefreshCw,
+  Maximize2,
+  Minimize2,
   ChevronDown,
   Wand2
 } from 'lucide-react';
+
+const SQL_KEYWORDS = new Set([
+  'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS',
+  'ON', 'GROUP', 'BY', 'ORDER', 'HAVING', 'LIMIT', 'OFFSET', 'AND', 'OR', 'NOT',
+  'IN', 'IS', 'NULL', 'LIKE', 'AS', 'DISTINCT', 'BETWEEN', 'CASE', 'WHEN', 'THEN',
+  'ELSE', 'END', 'UNION', 'ALL', 'ASC', 'DESC', 'WITH', 'EXPLAIN', 'EXISTS',
+  'CREATE', 'TABLE', 'INSERT', 'UPDATE', 'DELETE', 'DROP', 'ALTER', 'TRUNCATE'
+]);
+
+const SQL_FUNCTIONS = new Set([
+  'COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'ROUND', 'STRFTIME', 'COALESCE',
+  'LOWER', 'UPPER', 'SUBSTR', 'LENGTH', 'DATE', 'DATETIME', 'TOTAL', 'CAST',
+  'IFNULL', 'NULLIF', 'ABS'
+]);
+
+function renderHighlightedSql(sql) {
+  if (!sql) return '\n';
+
+  const lines = sql.split('\n');
+  return lines.map((line, lineIdx) => {
+    const commentMatch = line.match(/^(\s*)(--.*)$/);
+    if (commentMatch) {
+      return (
+        <React.Fragment key={lineIdx}>
+          <span>{commentMatch[1]}</span>
+          <span className="token-comment">{commentMatch[2]}</span>
+          {lineIdx < lines.length - 1 ? '\n' : ''}
+        </React.Fragment>
+      );
+    }
+
+    const inlineCommentIdx = line.indexOf('--');
+    const codePart = inlineCommentIdx >= 0 ? line.slice(0, inlineCommentIdx) : line;
+    const commentPart = inlineCommentIdx >= 0 ? line.slice(inlineCommentIdx) : '';
+
+    const tokens = codePart.split(/('(?:''|[^'])*'|\b\w+\b|[^\w\s']+|\s+)/g).filter(Boolean);
+
+    return (
+      <React.Fragment key={lineIdx}>
+        {tokens.map((token, tIdx) => {
+          const upper = token.toUpperCase();
+          if (token.startsWith("'") && token.endsWith("'")) {
+            return <span key={tIdx} className="token-string">{token}</span>;
+          }
+          if (SQL_KEYWORDS.has(upper)) {
+            return <span key={tIdx} className="token-keyword">{token}</span>;
+          }
+          if (SQL_FUNCTIONS.has(upper)) {
+            return <span key={tIdx} className="token-function">{token}</span>;
+          }
+          if (/^\d+(\.\d+)?$/.test(token)) {
+            return <span key={tIdx} className="token-number">{token}</span>;
+          }
+          return <span key={tIdx}>{token}</span>;
+        })}
+        {commentPart && <span className="token-comment">{commentPart}</span>}
+        {lineIdx < lines.length - 1 ? '\n' : ''}
+      </React.Fragment>
+    );
+  });
+}
 
 export default function SqlEditor({
   sql,
@@ -29,6 +91,21 @@ export default function SqlEditor({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showSnippets, setShowSnippets] = useState(false);
   const textareaRef = useRef(null);
+  const highlightRef = useRef(null);
+  const gutterRef = useRef(null);
+  const snippetsRef = useRef(null);
+
+  // Close snippets dropdown when clicking outside
+  useEffect(() => {
+    if (!showSnippets) return;
+    const handleOutsideClick = (e) => {
+      if (snippetsRef.current && !snippetsRef.current.contains(e.target)) {
+        setShowSnippets(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [showSnippets]);
 
   // Line numbers calculation
   const linesCount = useMemo(() => {
@@ -38,6 +115,19 @@ export default function SqlEditor({
   const lineNumbers = useMemo(() => {
     return Array.from({ length: linesCount }, (_, i) => i + 1);
   }, [linesCount]);
+
+  const highlightedContent = useMemo(() => renderHighlightedSql(sql || ''), [sql]);
+
+  const handleScroll = (e) => {
+    const { scrollTop, scrollLeft } = e.target;
+    if (highlightRef.current) {
+      highlightRef.current.scrollTop = scrollTop;
+      highlightRef.current.scrollLeft = scrollLeft;
+    }
+    if (gutterRef.current) {
+      gutterRef.current.scrollTop = scrollTop;
+    }
+  };
 
   const handleCopy = () => {
     if (!sql) return;
@@ -59,7 +149,6 @@ export default function SqlEditor({
     }
   };
 
-  // Keyboard shortcut listener within editor
   const handleKeyDown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
@@ -69,6 +158,8 @@ export default function SqlEditor({
       onFormat();
     }
   };
+
+  const warnings = validation?.warnings || [];
 
   return (
     <div className={`glass-panel sql-panel ${isFullscreen ? 'sql-panel-fullscreen' : ''}`}>
@@ -81,7 +172,10 @@ export default function SqlEditor({
           </div>
 
           {validation && (
-            <div className={`safety-badge ${validation.is_safe ? 'safety-safe' : 'safety-unsafe'}`}>
+            <div
+              className={`safety-badge ${validation.is_safe ? 'safety-safe' : 'safety-unsafe'}`}
+              title={validation.reason || ''}
+            >
               {validation.is_safe ? (
                 <>
                   <ShieldCheck size={13} />
@@ -105,12 +199,12 @@ export default function SqlEditor({
 
         {/* Action Buttons */}
         <div className="sql-actions">
-          {/* Quick Snippets Dropdown */}
-          <div style={{ position: 'relative' }}>
-            <button 
+          <div ref={snippetsRef} style={{ position: 'relative' }}>
+            <button
               className="btn-sql-action"
-              onClick={() => setShowSnippets(!showSnippets)}
+              onClick={() => setShowSnippets(prev => !prev)}
               title="Insert common SQL clause snippets"
+              aria-expanded={showSnippets}
             >
               <Wand2 size={13} />
               <span>Snippets</span>
@@ -119,61 +213,65 @@ export default function SqlEditor({
 
             {showSnippets && (
               <div className="dropdown-menu animate-scale-up" style={{ width: '180px' }}>
-                <div className="dropdown-item" onClick={() => insertSnippet('LIMIT 20;')}>
+                <button type="button" className="dropdown-item" onClick={() => insertSnippet('LIMIT 20;')}>
                   LIMIT 20
-                </div>
-                <div className="dropdown-item" onClick={() => insertSnippet('ORDER BY 1 DESC;')}>
+                </button>
+                <button type="button" className="dropdown-item" onClick={() => insertSnippet('ORDER BY 1 DESC;')}>
                   ORDER BY 1 DESC
-                </div>
-                <div className="dropdown-item" onClick={() => insertSnippet('WHERE 1=1')}>
+                </button>
+                <button type="button" className="dropdown-item" onClick={() => insertSnippet('WHERE 1=1')}>
                   WHERE 1=1
-                </div>
-                <div className="dropdown-item" onClick={() => insertSnippet('GROUP BY 1, 2')}>
+                </button>
+                <button type="button" className="dropdown-item" onClick={() => insertSnippet('GROUP BY 1, 2')}>
                   GROUP BY 1, 2
-                </div>
-                <div className="dropdown-item" onClick={() => insertSnippet('HAVING count(*) > 1')}>
-                  HAVING count(*) &gt; 1
-                </div>
+                </button>
+                <button type="button" className="dropdown-item" onClick={() => insertSnippet('HAVING COUNT(*) > 1')}>
+                  HAVING COUNT(*) &gt; 1
+                </button>
               </div>
             )}
           </div>
 
-          <button 
+          <button
             className="btn-sql-action"
             onClick={onFormat}
+            disabled={!sql?.trim()}
             title="Format SQL (Ctrl+Shift+F)"
           >
             <Code2 size={13} />
             <span>Format</span>
           </button>
 
-          <button 
+          <button
             className="btn-sql-action"
             onClick={handleCopy}
+            disabled={!sql?.trim()}
             title="Copy SQL to Clipboard"
           >
             {copied ? <Check size={13} color="var(--accent-emerald)" /> : <Copy size={13} />}
             <span>{copied ? 'Copied' : 'Copy'}</span>
           </button>
 
-          <button 
+          <button
             className="btn-sql-action"
             onClick={onClear}
+            disabled={!sql?.trim()}
             title="Clear Editor"
           >
             <Trash2 size={13} />
             <span>Clear</span>
           </button>
 
-          <button 
+          <button
             className="btn-sql-action"
-            onClick={() => setIsFullscreen(!isFullscreen)}
+            onClick={() => setIsFullscreen(prev => !prev)}
             title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Editor'}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Editor'}
           >
             {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </button>
 
-          <button 
+          <button
             className="btn-sql-action btn-execute"
             onClick={onExecute}
             disabled={isExecuting || !sql?.trim() || (validation && !validation.is_safe)}
@@ -195,22 +293,42 @@ export default function SqlEditor({
         </div>
       </div>
 
-      {/* Editor Body */}
+      {/* Inline Safety Alert / Validation Warning Strip */}
+      {validation && !validation.is_safe && (
+        <div className="editor-safety-alert unsafe" role="alert">
+          <ShieldAlert size={14} />
+          <span>{validation.reason}</span>
+        </div>
+      )}
+      {validation?.is_safe && warnings.length > 0 && (
+        <div className="editor-safety-alert warning">
+          <AlertTriangle size={14} />
+          <span>{warnings[0]}</span>
+        </div>
+      )}
+
+      {/* Editor Body with Synchronized Syntax Overlay */}
       <div className="editor-with-gutter">
-        {/* Line Numbers Gutter */}
-        <div className="editor-gutter" aria-hidden="true">
+        <div ref={gutterRef} className="editor-gutter" aria-hidden="true">
           {lineNumbers.map(num => (
             <div key={num}>{num}</div>
           ))}
         </div>
 
-        {/* Textarea Code Input */}
         <div className="editor-content-area">
+          <pre
+            ref={highlightRef}
+            className="sql-highlight-layer"
+            aria-hidden="true"
+          >
+            {highlightedContent}
+          </pre>
           <textarea
             ref={textareaRef}
-            className="sql-textarea"
+            className="sql-textarea sql-textarea-overlay"
             value={sql || ''}
             onChange={(e) => onChange(e.target.value)}
+            onScroll={handleScroll}
             onKeyDown={handleKeyDown}
             placeholder="-- Type, generate, or paste SQL query here..."
             spellCheck="false"

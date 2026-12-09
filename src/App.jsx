@@ -1,25 +1,25 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { 
-  Database, 
-  Sparkles, 
-  Play, 
-  Copy, 
-  ShieldCheck, 
-  ShieldAlert, 
-  ChevronDown, 
-  ChevronRight, 
-  Key, 
-  Link as LinkIcon, 
-  Layers, 
-  BarChart3, 
-  Table as TableIcon, 
-  Download, 
-  Settings, 
-  History, 
+import {
+  Database,
+  Sparkles,
+  Play,
+  Copy,
+  ShieldCheck,
+  ShieldAlert,
+  ChevronDown,
+  ChevronRight,
+  Key,
+  Link as LinkIcon,
+  Layers,
+  BarChart3,
+  Table as TableIcon,
+  Download,
+  Settings,
+  History,
   RefreshCw,
-  Code2, 
-  FileQuestion, 
-  Info, 
+  Code2,
+  FileQuestion,
+  Info,
   Sun,
   Moon,
   Search,
@@ -166,13 +166,15 @@ export default function App() {
   const [isExecuting, setIsExecuting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
-  // Schema & Sample Queries
+  // Schema, Health & Sample Queries
+  const [healthStatus, setHealthStatus] = useState({ status: 'connecting', version: null });
   const [schema, setSchema] = useState(null);
   const [schemaSearch, setSchemaSearch] = useState('');
   const [expandedTables, setExpandedTables] = useState({ categories: true, products: true, orders: true });
   const [sampleQueries, setSampleQueries] = useState([]);
   const [selectedSampleCategory, setSelectedSampleCategory] = useState('All');
   const [selectedTableForPreview, setSelectedTableForPreview] = useState(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
 
   // Modals
   const [showSettings, setShowSettings] = useState(false);
@@ -203,7 +205,37 @@ export default function App() {
 
   const schemaSearchInputRef = useRef(null);
 
-  // Fetch initial schema and sample queries
+  // Fetch initial health, schema and sample queries
+  const refreshBackendMetadata = useCallback(async () => {
+    try {
+      const [healthRes, schemaRes, samplesRes] = await Promise.allSettled([
+        api.getHealth(),
+        api.getSchema(),
+        api.getSampleQueries()
+      ]);
+
+      if (healthRes.status === 'fulfilled') {
+        setHealthStatus({
+          status: healthRes.value.status || 'healthy',
+          version: healthRes.value.version || null,
+          providers: healthRes.value.llm_providers || null
+        });
+      } else {
+        setHealthStatus({ status: 'offline', version: null });
+      }
+
+      if (schemaRes.status === 'fulfilled') {
+        setSchema(schemaRes.value);
+      }
+      if (samplesRes.status === 'fulfilled') {
+        setSampleQueries(samplesRes.value);
+      }
+    } catch (err) {
+      console.error('Error refreshing metadata:', err);
+      setHealthStatus({ status: 'offline', version: null });
+    }
+  }, []);
+
   const fetchSchema = useCallback(async () => {
     try {
       const data = await api.getSchema();
@@ -213,19 +245,45 @@ export default function App() {
     }
   }, []);
 
-  const fetchSampleQueries = useCallback(async () => {
+  const handleOpenTablePreview = useCallback(async (table) => {
+    setSelectedTableForPreview(table);
+    setIsLoadingPreview(true);
     try {
-      const items = await api.getSampleQueries();
-      setSampleQueries(items);
-    } catch (err) {
-      console.error('Error fetching sample queries:', err);
+      const detailed = await api.getTableDetails(table.name, 5);
+      setSelectedTableForPreview(detailed);
+    } catch {
+      // Keep the fallback 3-row metadata already in schema
+    } finally {
+      setIsLoadingPreview(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchSchema();
-    fetchSampleQueries();
-  }, [fetchSchema, fetchSampleQueries]);
+    let ignore = false;
+    (async () => {
+      const [healthRes, schemaRes, samplesRes] = await Promise.allSettled([
+        api.getHealth(),
+        api.getSchema(),
+        api.getSampleQueries()
+      ]);
+      if (ignore) return;
+
+      if (healthRes.status === 'fulfilled') {
+        setHealthStatus({
+          status: healthRes.value.status || 'healthy',
+          version: healthRes.value.version || null,
+          providers: healthRes.value.llm_providers || null
+        });
+      } else {
+        setHealthStatus({ status: 'offline', version: null });
+      }
+      if (schemaRes.status === 'fulfilled') setSchema(schemaRes.value);
+      if (samplesRes.status === 'fulfilled') setSampleQueries(samplesRes.value);
+    })();
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
   // Global Keyboard Shortcuts
   useEffect(() => {
@@ -246,6 +304,9 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && (e.key === 't' || e.key === 'T')) {
         e.preventDefault();
         handleAddNewTab();
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        setShowSavedQueries(true);
       } else if (e.key === '?' && !['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
         e.preventDefault();
         setShowShortcuts(true);
@@ -307,10 +368,10 @@ export default function App() {
         currentPage: 1
       });
 
-      addToast({ 
-        type: 'success', 
-        title: 'Query Executed', 
-        message: `Returned ${queryResult.row_count} rows in ${queryResult.execution_time_ms}ms` 
+      addToast({
+        type: 'success',
+        title: 'Query Executed',
+        message: `Returned ${queryResult.row_count} rows in ${queryResult.execution_time_ms}ms`
       });
     } catch (err) {
       setErrorMessage(err.message);
@@ -364,6 +425,9 @@ export default function App() {
       });
 
       addToast({ type: 'success', title: 'SQL Generated', message: 'Query crafted and validated safely.' });
+      if (data.provider_note) {
+        addToast({ type: 'info', title: 'Engine Fallback', message: data.provider_note });
+      }
 
       // Auto-execute query safely to show immediate results
       if (data.validation?.is_safe) {
@@ -570,8 +634,8 @@ export default function App() {
           if (typeof valA === 'number' && typeof valB === 'number') {
             return activeTab.sortDirection === 'asc' ? valA - valB : valB - valA;
           }
-          return activeTab.sortDirection === 'asc' 
-            ? String(valA).localeCompare(String(valB)) 
+          return activeTab.sortDirection === 'asc'
+            ? String(valA).localeCompare(String(valB))
             : String(valB).localeCompare(String(valA));
         });
       }
@@ -622,10 +686,11 @@ export default function App() {
       {/* Top Header */}
       <header className="app-header">
         <div className="brand-wrapper">
-          <button 
-            className="btn-sidebar-toggle" 
+          <button
+            className="btn-sidebar-toggle"
             onClick={() => setIsSidebarCollapsed(prev => !prev)}
             title={isSidebarCollapsed ? "Expand Sidebar (Ctrl+B)" : "Collapse Sidebar (Ctrl+B)"}
+            aria-label={isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
           >
             {isSidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
           </button>
@@ -642,14 +707,29 @@ export default function App() {
         </div>
 
         <div className="header-actions">
-          {/* Database Live Status Badge */}
-          <div className="status-badge" title="Active SQLite database connection with zero-mutation lock">
-            <span className="live-dot"></span>
-            <span>SQLite Active ({schema?.tables?.length || 6} Tables)</span>
-          </div>
+          {/* Database & API Live Status Badge */}
+          <button
+            type="button"
+            onClick={refreshBackendMetadata}
+            className={`status-badge ${healthStatus.status === 'offline' ? 'offline' : ''}`}
+            title={
+              healthStatus.status === 'offline'
+                ? 'Backend API unreachable — click to retry'
+                : `API ${healthStatus.version ? `v${healthStatus.version}` : ''} • Read-only SQLite connected`
+            }
+          >
+            <span className={`live-dot ${healthStatus.status === 'offline' ? 'offline' : ''}`}></span>
+            <span>
+              {healthStatus.status === 'offline'
+                ? 'API Offline (Retry)'
+                : healthStatus.status === 'connecting'
+                  ? 'Connecting...'
+                  : `SQLite Active (${schema?.tables?.length || 6} Tables)`}
+            </span>
+          </button>
 
           {/* Quick Search Schema trigger */}
-          <button 
+          <button
             className="btn-search-trigger"
             onClick={() => {
               if (isSidebarCollapsed) setIsSidebarCollapsed(false);
@@ -664,7 +744,7 @@ export default function App() {
           </button>
 
           {/* Saved Queries Library */}
-          <button 
+          <button
             className="btn-header"
             onClick={() => setShowSavedQueries(true)}
             title="Saved & Bookmarked Queries"
@@ -674,25 +754,27 @@ export default function App() {
           </button>
 
           {/* Keyboard Shortcuts */}
-          <button 
+          <button
             className="btn-header"
             onClick={() => setShowShortcuts(true)}
             title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard Shortcuts"
           >
             <Keyboard size={15} />
           </button>
 
           {/* Theme Toggle Button */}
-          <button 
-            className="btn-theme-toggle" 
-            onClick={toggleTheme} 
+          <button
+            className="btn-theme-toggle"
+            onClick={toggleTheme}
             title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
+            aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
           >
             {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
           </button>
 
           {/* Settings Modal Trigger */}
-          <button 
+          <button
             className="btn-header"
             onClick={() => setShowSettings(true)}
             id="settings-modal-trigger"
@@ -711,14 +793,14 @@ export default function App() {
           <aside className="schema-sidebar animate-fade-in">
             {/* Sidebar Segmented Tabs */}
             <div className="sidebar-tabs-bar">
-              <button 
+              <button
                 className={`sidebar-tab-btn ${sidebarTab === 'schema' ? 'active' : ''}`}
                 onClick={() => setSidebarTab('schema')}
               >
                 <Layers size={14} />
                 <span>Schema ({filteredTables.length})</span>
               </button>
-              <button 
+              <button
                 className={`sidebar-tab-btn ${sidebarTab === 'history' ? 'active' : ''}`}
                 onClick={() => setSidebarTab('history')}
               >
@@ -735,8 +817,8 @@ export default function App() {
                     <Database size={15} color="var(--primary-light)" />
                     Database Schema
                   </span>
-                  <button 
-                    onClick={fetchSchema} 
+                  <button
+                    onClick={fetchSchema}
                     className="btn-icon-subtle"
                     title="Refresh Database Schema"
                   >
@@ -747,7 +829,7 @@ export default function App() {
                 {/* Quick Schema Search Input */}
                 <div className="schema-search-wrapper">
                   <Search size={13} className="schema-search-icon" />
-                  <input 
+                  <input
                     ref={schemaSearchInputRef}
                     type="text"
                     className="schema-search-input"
@@ -756,7 +838,7 @@ export default function App() {
                     onChange={(e) => setSchemaSearch(e.target.value)}
                   />
                   {schemaSearch && (
-                    <button 
+                    <button
                       onClick={() => setSchemaSearch('')}
                       style={{ position: 'absolute', right: '8px', background: 'none', color: 'var(--text-subtle)' }}
                     >
@@ -773,7 +855,7 @@ export default function App() {
                       return (
                         <div key={table.name} className="table-item">
                           <div className="table-header-row">
-                            <button 
+                            <button
                               className="table-header-btn"
                               onClick={() => toggleTableExpand(table.name)}
                             >
@@ -784,7 +866,7 @@ export default function App() {
                               <span className="col-badge">{table.row_count} rows</span>
                             </button>
 
-                            <button 
+                            <button
                               className="btn-insert-chip"
                               onClick={() => handleInsertIdentifier(table.name)}
                               title={`Insert "${table.name}" into editor`}
@@ -800,7 +882,7 @@ export default function App() {
                                   <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                                     {col.is_primary_key && <Key size={11} className="col-pk" title="Primary Key (PK)" />}
                                     {col.foreign_key && <LinkIcon size={11} className="col-fk" title={`FK -> ${col.foreign_key.target_table}.${col.foreign_key.target_column}`} />}
-                                    <span 
+                                    <span
                                       className="col-name-clickable"
                                       onClick={() => handleInsertIdentifier(col.name)}
                                       title="Click to insert column into query"
@@ -810,7 +892,7 @@ export default function App() {
                                   </span>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                                     <span className="col-badge">{col.type}</span>
-                                    <button 
+                                    <button
                                       className="btn-insert-chip mini"
                                       onClick={() => handleInsertIdentifier(col.name)}
                                       title={`Insert "${col.name}" into query`}
@@ -821,9 +903,9 @@ export default function App() {
                                 </div>
                               ))}
 
-                              <button 
+                              <button
                                 className="sample-data-btn"
-                                onClick={() => setSelectedTableForPreview(table)}
+                                onClick={() => handleOpenTablePreview(table)}
                               >
                                 <TableIcon size={12} />
                                 <span>Preview Sample Rows</span>
@@ -869,7 +951,7 @@ export default function App() {
                   {queryHistory.length > 0 ? (
                     queryHistory.map(item => (
                       <div key={item.id} className="history-item-card">
-                        <div 
+                        <div
                           className="history-item-body"
                           onClick={() => {
                             updateActiveTab({ prompt: item.prompt });
@@ -879,7 +961,7 @@ export default function App() {
                           <span className="history-prompt-text">{item.prompt}</span>
                           <span className="history-timestamp">{item.timestamp}</span>
                         </div>
-                        <button 
+                        <button
                           className="btn-icon-subtle"
                           style={{ padding: '4px' }}
                           onClick={() => handleSaveCurrentQuery({
@@ -912,15 +994,15 @@ export default function App() {
           {/* Query Session Tabs Bar */}
           <div className="tabs-bar">
             {tabs.map(tab => (
-              <div 
+              <div
                 key={tab.id}
                 className={`query-tab-item ${tab.id === activeTabId ? 'active' : ''}`}
                 onClick={() => setActiveTabId(tab.id)}
               >
                 <Code2 size={13} />
-                
+
                 {editingTabTitleId === tab.id ? (
-                  <input 
+                  <input
                     type="text"
                     className="tab-title-edit-input"
                     value={tabTitleInput}
@@ -934,7 +1016,7 @@ export default function App() {
                     onClick={(e) => e.stopPropagation()}
                   />
                 ) : (
-                  <span 
+                  <span
                     onDoubleClick={() => handleStartRenameTab(tab)}
                     title="Double click to rename tab"
                   >
@@ -948,8 +1030,8 @@ export default function App() {
                 )}
 
                 {tabs.length > 1 && (
-                  <button 
-                    className="tab-close-btn" 
+                  <button
+                    className="tab-close-btn"
                     onClick={(e) => handleCloseTab(e, tab.id)}
                     title="Close tab"
                   >
@@ -959,7 +1041,7 @@ export default function App() {
               </div>
             ))}
 
-            <button 
+            <button
               className="btn-new-tab"
               onClick={handleAddNewTab}
               title="Open New Query Tab (Ctrl+T)"
@@ -972,21 +1054,21 @@ export default function App() {
           {/* Mode Selector & Prompt Area */}
           <div className="glass-panel prompt-card">
             <div className="mode-pills">
-              <button 
+              <button
                 className={`mode-pill ${activeTab.activeMode === 'generate' ? 'active' : ''}`}
                 onClick={() => updateActiveTab({ activeMode: 'generate' })}
               >
                 <Sparkles size={13} />
                 Natural Language to SQL
               </button>
-              <button 
+              <button
                 className={`mode-pill ${activeTab.activeMode === 'explain' ? 'active' : ''}`}
                 onClick={() => updateActiveTab({ activeMode: 'explain' })}
               >
                 <FileQuestion size={13} />
                 Explain SQL Query
               </button>
-              <button 
+              <button
                 className={`mode-pill ${activeTab.activeMode === 'playground' ? 'active' : ''}`}
                 onClick={() => updateActiveTab({ activeMode: 'playground' })}
               >
@@ -1012,7 +1094,7 @@ export default function App() {
                     }}
                   />
                   {activeTab.prompt && (
-                    <button 
+                    <button
                       className="btn-clear-prompt"
                       onClick={() => updateActiveTab({ prompt: '' })}
                       title="Clear prompt"
@@ -1024,7 +1106,7 @@ export default function App() {
                     <span className="prompt-hint">
                       Press <kbd className="kbd-badge">Enter</kbd> to generate safely • <kbd className="kbd-badge">Shift + Enter</kbd> for new line
                     </span>
-                    <button 
+                    <button
                       className="btn-generate"
                       onClick={() => handleGenerate()}
                       disabled={isGenerating || !activeTab.prompt.trim()}
@@ -1085,7 +1167,7 @@ export default function App() {
                 <div style={{ fontSize: '0.88rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
                   Paste or write any SQL query into the <strong>SQL Editor</strong> below and click <strong>Explain Current SQL</strong> to break down each clause, verify read-only safety, and extract business intelligence takeaways.
                 </div>
-                <button 
+                <button
                   className="btn-generate"
                   style={{ alignSelf: 'flex-start' }}
                   onClick={handleExplain}
@@ -1112,7 +1194,7 @@ export default function App() {
             <div className="glass-panel error-banner animate-fade-in">
               <ShieldAlert size={18} color="var(--accent-rose)" />
               <div style={{ flex: 1 }}>{errorMessage}</div>
-              <button 
+              <button
                 className="btn-icon-subtle danger"
                 onClick={() => setErrorMessage('')}
               >
@@ -1122,17 +1204,17 @@ export default function App() {
           )}
 
           {/* Advanced SQL Editor Component */}
-          <SqlEditor 
+          <SqlEditor
             sql={activeTab.sql}
             onChange={(val) => {
-              const isDestructive = val.toUpperCase().includes('DROP') || 
-                                    val.toUpperCase().includes('DELETE') || 
-                                    val.toUpperCase().includes('TRUNCATE') ||
-                                    val.toUpperCase().includes('UPDATE') ||
-                                    val.toUpperCase().includes('ALTER');
+              const isDestructive = val.toUpperCase().includes('DROP') ||
+                val.toUpperCase().includes('DELETE') ||
+                val.toUpperCase().includes('TRUNCATE') ||
+                val.toUpperCase().includes('UPDATE') ||
+                val.toUpperCase().includes('ALTER');
               updateActiveTab({
                 sql: val,
-                validation: isDestructive 
+                validation: isDestructive
                   ? { is_safe: false, reason: "Contains destructive mutation keyword." }
                   : { is_safe: true, reason: "Read-only query verified." }
               });
@@ -1206,7 +1288,7 @@ export default function App() {
                   <Info size={17} color="var(--primary-light)" />
                   <span style={{ fontWeight: 600 }}>AI Query Explanation & Clause Breakdown</span>
                 </div>
-                <button 
+                <button
                   className="btn-icon-subtle"
                   onClick={() => {
                     const text = `${activeTab.explanation.summary}\n\n${activeTab.explanation.business_value || ''}`;
@@ -1243,7 +1325,7 @@ export default function App() {
                   <strong style={{ color: 'var(--primary-light)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                     <Sparkles size={14} />
                     Business Analytics Insight:
-                  </strong> 
+                  </strong>
                   <span style={{ marginTop: '0.2rem', display: 'block' }}>{activeTab.explanation.business_value}</span>
                 </div>
               )}
@@ -1280,7 +1362,7 @@ export default function App() {
                   {/* Results Search Filter */}
                   <div className="schema-search-wrapper" style={{ width: '200px' }}>
                     <Search size={13} className="schema-search-icon" />
-                    <input 
+                    <input
                       type="text"
                       className="schema-search-input"
                       placeholder="Filter row values..."
@@ -1288,7 +1370,7 @@ export default function App() {
                       onChange={(e) => updateActiveTab({ resultsFilter: e.target.value, currentPage: 1 })}
                     />
                     {activeTab.resultsFilter && (
-                      <button 
+                      <button
                         onClick={() => updateActiveTab({ resultsFilter: '' })}
                         style={{ position: 'absolute', right: '6px', background: 'none', color: 'var(--text-subtle)' }}
                       >
@@ -1299,14 +1381,14 @@ export default function App() {
 
                   {/* View Switcher: Table vs Chart */}
                   <div className="view-switcher">
-                    <button 
+                    <button
                       className={`view-btn ${activeTab.activeView === 'table' ? 'active' : ''}`}
                       onClick={() => updateActiveTab({ activeView: 'table' })}
                     >
                       <TableIcon size={12} style={{ marginRight: '3px' }} />
                       Table Grid
                     </button>
-                    <button 
+                    <button
                       className={`view-btn ${activeTab.activeView === 'chart' ? 'active' : ''}`}
                       onClick={() => updateActiveTab({ activeView: 'chart' })}
                     >
@@ -1317,8 +1399,13 @@ export default function App() {
                 </div>
 
                 {/* Export Actions Toolbar */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                  <button 
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  {activeTab.queryResults.truncated && (
+                    <span className="truncated-badge" title="Output capped to safety row limit">
+                      Capped at {activeTab.queryResults.row_count} rows
+                    </span>
+                  )}
+                  <button
                     className="btn-sql-action"
                     onClick={handleExportCsv}
                     title="Download as CSV spreadsheet"
@@ -1327,7 +1414,7 @@ export default function App() {
                     <span>CSV</span>
                   </button>
 
-                  <button 
+                  <button
                     className="btn-sql-action"
                     onClick={handleExportJson}
                     title="Download as JSON payload"
@@ -1336,7 +1423,7 @@ export default function App() {
                     <span>JSON</span>
                   </button>
 
-                  <button 
+                  <button
                     className="btn-sql-action"
                     onClick={handleExportMarkdown}
                     title="Copy Markdown Table to clipboard"
@@ -1345,7 +1432,7 @@ export default function App() {
                     <span>Markdown</span>
                   </button>
 
-                  <button 
+                  <button
                     className="btn-sql-action"
                     onClick={handleCopyTsv}
                     title="Copy TSV (paste directly into Excel / Sheets)"
@@ -1364,8 +1451,8 @@ export default function App() {
                       <tr>
                         <th style={{ width: '40px', textAlign: 'center' }}>#</th>
                         {processedTableData.columns.map((col, idx) => (
-                          <th 
-                            key={idx} 
+                          <th
+                            key={idx}
                             className="sortable"
                             onClick={() => handleSortClick(col)}
                             title="Click to sort column"
@@ -1375,9 +1462,9 @@ export default function App() {
                                 {getColIcon(col)}
                                 <span>{col}</span>
                               </span>
-                              <ArrowUpDown 
-                                size={11} 
-                                color={activeTab.sortColumn === col ? 'var(--primary)' : 'var(--text-subtle)'} 
+                              <ArrowUpDown
+                                size={11}
+                                color={activeTab.sortColumn === col ? 'var(--primary)' : 'var(--text-subtle)'}
                               />
                             </span>
                           </th>
@@ -1387,8 +1474,8 @@ export default function App() {
                     <tbody>
                       {paginatedRows.length > 0 ? (
                         paginatedRows.map((row, rIdx) => {
-                          const rowNumber = activeTab.pageSize === 'all' 
-                            ? rIdx + 1 
+                          const rowNumber = activeTab.pageSize === 'all'
+                            ? rIdx + 1
                             : (activeTab.currentPage - 1) * Number(activeTab.pageSize) + rIdx + 1;
 
                           return (
@@ -1397,7 +1484,7 @@ export default function App() {
                                 {rowNumber}
                               </td>
                               {row.map((cell, cIdx) => (
-                                <td 
+                                <td
                                   key={cIdx}
                                   onClick={() => {
                                     if (cell !== null) {
@@ -1421,8 +1508,8 @@ export default function App() {
                         })
                       ) : (
                         <tr>
-                          <td 
-                            colSpan={processedTableData.columns.length + 1} 
+                          <td
+                            colSpan={processedTableData.columns.length + 1}
                             style={{ textAlign: 'center', color: 'var(--text-subtle)', padding: '3rem' }}
                           >
                             No rows match your filter.
@@ -1433,7 +1520,7 @@ export default function App() {
                   </table>
 
                   {/* Table Pagination & Aggregate Summary Drawer */}
-                  <TablePagination 
+                  <TablePagination
                     totalRows={processedTableData.rows.length}
                     pageSize={activeTab.pageSize}
                     currentPage={activeTab.currentPage}
@@ -1451,6 +1538,33 @@ export default function App() {
               )}
             </div>
           )}
+
+          {/* Empty State for Fresh Query Tabs */}
+          {!activeTab.queryResults && !activeTab.explanation && !isGenerating && !isExecuting && (
+            <div className="glass-panel empty-workspace-card animate-fade-in">
+              <div className="empty-workspace-icon">
+                <Sparkles size={22} color="var(--primary-light)" />
+              </div>
+              <div className="empty-workspace-content">
+                <h3>Ready to explore your database</h3>
+                <p>
+                  Ask a question in plain English above, click a starter chip, or write a read-only <code>SELECT</code> query in the SQL Editor and press <kbd className="kbd-badge">Ctrl</kbd> + <kbd className="kbd-badge">Enter</kbd>.
+                </p>
+              </div>
+              <div className="empty-workspace-actions">
+                <button
+                  className="btn-header"
+                  onClick={() => {
+                    updateActiveTab({ prompt: DEFAULT_SAMPLE_PROMPT });
+                    handleGenerate(DEFAULT_SAMPLE_PROMPT);
+                  }}
+                >
+                  <Play size={13} />
+                  <span>Try Sample Query</span>
+                </button>
+              </div>
+            </div>
+          )}
         </main>
       </div>
 
@@ -1465,7 +1579,7 @@ export default function App() {
                   Sample Data: <span style={{ color: 'var(--primary-light)' }}>{selectedTableForPreview.name}</span>
                 </h3>
               </div>
-              <button 
+              <button
                 className="btn-icon-subtle"
                 onClick={() => setSelectedTableForPreview(null)}
               >
@@ -1476,7 +1590,8 @@ export default function App() {
             <div className="modal-body" style={{ padding: '1rem', overflowX: 'auto', maxHeight: '460px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  Total table size: <strong>{selectedTableForPreview.row_count}</strong> rows | Showing first 5 sample rows
+                  Total table size: <strong>{selectedTableForPreview.row_count}</strong> rows | Showing first {selectedTableForPreview.sample_rows?.length || 0} sample rows
+                  {isLoadingPreview && <span style={{ marginLeft: '0.5rem', color: 'var(--primary-light)' }}>Refreshing...</span>}
                 </div>
               </div>
 
@@ -1513,13 +1628,13 @@ export default function App() {
             </div>
 
             <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-              <button 
+              <button
                 className="btn-header"
                 onClick={() => setSelectedTableForPreview(null)}
               >
                 Close
               </button>
-              <button 
+              <button
                 className="btn-generate"
                 onClick={() => {
                   const q = `SELECT * FROM ${selectedTableForPreview.name} LIMIT 25;`;
@@ -1546,7 +1661,7 @@ export default function App() {
                 <Settings size={17} color="var(--primary-light)" />
                 <h3 className="modal-title">AI Engine & LLM Settings</h3>
               </div>
-              <button 
+              <button
                 className="btn-icon-subtle"
                 onClick={() => setShowSettings(false)}
               >
@@ -1557,7 +1672,7 @@ export default function App() {
             <div className="modal-body">
               <div className="form-group">
                 <label className="form-label">Active LLM Provider</label>
-                <select 
+                <select
                   className="form-input"
                   value={provider}
                   onChange={(e) => setProvider(e.target.value)}
@@ -1574,7 +1689,7 @@ export default function App() {
               <div className="form-group">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <label className="form-label">Optional API Key</label>
-                  <button 
+                  <button
                     type="button"
                     onClick={() => setShowApiKey(!showApiKey)}
                     style={{ background: 'none', color: 'var(--text-subtle)', fontSize: '0.75rem' }}
@@ -1582,7 +1697,7 @@ export default function App() {
                     {showApiKey ? 'Hide' : 'Show'} Key
                   </button>
                 </div>
-                <input 
+                <input
                   type={showApiKey ? 'text' : 'password'}
                   className="form-input"
                   placeholder="AIzaSy... or sk-proj-..."
@@ -1608,13 +1723,13 @@ export default function App() {
             </div>
 
             <div className="modal-footer">
-              <button 
+              <button
                 className="btn-header"
                 onClick={() => setShowSettings(false)}
               >
                 Cancel
               </button>
-              <button 
+              <button
                 className="btn-generate"
                 onClick={handleSaveSettings}
               >
@@ -1626,13 +1741,13 @@ export default function App() {
       )}
 
       {/* Keyboard Shortcuts Modal */}
-      <ShortcutsModal 
-        isOpen={showShortcuts} 
-        onClose={() => setShowShortcuts(false)} 
+      <ShortcutsModal
+        isOpen={showShortcuts}
+        onClose={() => setShowShortcuts(false)}
       />
 
       {/* Saved Queries Modal */}
-      <SavedQueriesModal 
+      <SavedQueriesModal
         isOpen={showSavedQueries}
         onClose={() => setShowSavedQueries(false)}
         savedQueries={savedQueries}
